@@ -15,7 +15,7 @@ begin
         4'd4 : result = a ^ b;
         4'd5 : result = a << b[4:0];
         4'd6 : result = a >> b[4:0];
-        4'd7 : result = a >>> b[4:0];
+        4'd7 : result = $signed(a) >>> b[4:0];   // arithmetic: operand must be signed
         4'd8 : result = ($signed(a) < $signed(b)) ? 1 : 0;
         4'd9 : result = (a < b) ? 1 : 0;
         default : result = 32'b0;

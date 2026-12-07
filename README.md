@@ -35,8 +35,8 @@ takes in 32 bit instr and then it figures out what each part of that instruction
 | B      | 1100011 | 0     | 0       | 0        | 0         | 0          | 1      | 0   | 0    |
 | JAL    | 1101111 | 1     | 0       | 0        | 0         | 0          | 0      | 1   | 0    |
 | JALR   | 1100111 | 1     | 1       | 0        | 0         | 0          | 0      | 0   | 1    |
-| LUI    | 0110111 | 1     | 0       | 0        | 0         | 0          | 0      | 0   | 0    |
-| AUIPC  | 0010111 | 1     | 0       | 0        | 0         | 0          | 0      | 0   | 0    |
+| LUI    | 0110111 | 1     | 1       | 0        | 0         | 0          | 0      | 0   | 0    |
+| AUIPC  | 0010111 | 1     | 1       | 0        | 0         | 0          | 0      | 0   | 0    |
 
 `lsu.sv`
 lsu does the reading and writing memory at the byte/halfword/word level, store takes the values and figures out where to write by setting be, and then concatenates it correctly in mem_wdata. load takes in raw 32-bit word form memory taking the byte halfword or word based on the input, the lower bits of addr, 0 and 1 determine if it is a byte or hlafword if that is what is being used.
@@ -66,7 +66,10 @@ Without forwarding, an instruction that writes a register can't be read by the n
 Forwarding can't fix a load followed immediately by a dependent instruction — the load result doesn't exist until after the MEM stage, which is the same cycle as the next instruction's EX. One stall cycle is inserted: the PC and IF/ID register freeze, and a bubble (all-zero control signals) is injected into ID/EX. The load result is then available via MEM/WB forwarding one cycle later.
 
 **Branch flush**
-Branch targets are resolved in EX. By then two wrong instructions have entered the pipeline behind the branch. When a branch is taken, both IF/ID and ID/EX are zeroed out (flushed) on the next cycle, discarding the wrong instructions.
+Branches, JAL, JALR (and fence.i) are resolved in EX, using the forwarded operands. By then two wrong instructions have entered the pipeline behind the branch. When a branch is taken, both IF/ID and ID/EX are zeroed out (flushed) on the next cycle, discarding the wrong instructions. A redirect always wins over a load-use stall.
+
+**Register file bypass**
+If WB writes a register in the same cycle ID reads it, the register file returns the new value (write-through), so no forwarding path is needed from WB into ID.
 
 Summary
 A 5-stage pipelined RV32I CPU with full hazard handling. Back-to-back dependent instructions work without any NOPs thanks to forwarding. Load-use hazards are handled with a one-cycle stall. Taken branches flush two pipeline stages and redirect the PC to the correct target.
@@ -87,20 +90,27 @@ A new module holding all privileged state. Implements two ports: a combinational
 | mcause | 0x342 | Why the trap happened (bit 31 = interrupt) |
 | mtval | 0x343 | Extra info (bad address or illegal instruction word) |
 | mip | 0x344 | Pending interrupts (bit 7 = MTIP) |
+| misa | 0x301 | RV32I |
 | mhartid | 0xF14 | Hardware thread ID, always 0 |
-| mtime | 0xC00/0xC80 | 64-bit cycle counter, auto-increments |
-| mtimecmp | 0x321/0x322 | Timer compare value, triggers interrupt when mtime >= mtimecmp |
+| cycle / mcycle | 0xC00, 0xB00 (+0xC80/0xB80 high) | Cycles since reset |
+| time | 0xC01/0xC81 | 64-bit mtime, auto-increments every cycle |
+| instret / minstret | 0xC02, 0xB02 (+0xC82/0xB82 high) | Instructions retired |
+| mtimecmp | 0x321/0x322 | Timer compare value (custom CSR, not bus-mapped yet), interrupt when mtime >= mtimecmp |
 
 `decode.sv` (updated)
 Added SYSTEM opcode (0x73) decoding. Recognises csrrw/csrrs/csrrc and their immediate variants, ecall, mret, and illegal instructions. Unknown opcodes with bits [1:0]=11 set is_illegal.
 
 `rv32i_top.sv` (updated)
-Three new trap sources wired into the pipeline, all resolved in the EX stage:
-- **ecall** — software trap, mcause=11, redirects PC to mtvec
-- **Illegal instruction** — unknown opcode, mcause=2, mtval=bad instruction word
+Trap sources wired into the pipeline, all taken in the EX stage:
+- **ecall** — mcause=11
+- **ebreak** — mcause=3, mtval=pc
+- **Illegal instruction** — mcause=2, mtval=bad instruction word
+- **Misaligned load / store** — mcause=4 / 6, mtval=address (detected in EX from the ALU address)
 - **Timer interrupt** — fires when mtime >= mtimecmp and interrupts are enabled, mcause=0x80000007
 
-All three use the same flush mechanism as branch: IF/ID and ID/EX are zeroed, PC redirects to mtvec. mret does the reverse: flushes the two stages and redirects PC to mepc.
+All use the same flush mechanism as branch: IF/ID and ID/EX are zeroed, PC redirects to mtvec. The trapping (or interrupted) instruction is squashed so it never reaches MEM/WB; an interrupted instruction re-executes after mret. Interrupts are only taken on a valid instruction (never on a bubble), so mepc is always a real PC. mret flushes the two stages and redirects PC to mepc.
+
+fence is a no-op (in-order, single memory port). fence.i redirects to pc+4 to refetch, and stores write both imem and dmem, so self-modifying code works.
 
 **CSR instructions**
 csrrw/csrrs/csrrc read the old CSR value into rd and write a new value. The result flows through EX/MEM → MEM/WB and writes back normally via the register file. The is_csr flag in the pipeline structs routes csr_rdata through the WB mux instead of alu_result.
@@ -110,14 +120,63 @@ An M-mode capable RV32I CPU. The processor can now take ecall traps (OS syscalls
 
 # Simulation & Testing
 
-**Running tests**
+Run from `sim/`:
 ```bash
-make run TEST=hello EXPECTED=8
-make run TEST=load_use_test EXPECTED=8
-make run TEST=branch_test EXPECTED=8
+make riscv-tests   # official rv32ui-p-* ISA tests (riscv-software-src/riscv-tests)
+make bench         # riscv-tests benchmarks, prints cycles / instret / CPI
+make directed      # original hand-written tests (dmem[0] check)
+../scripts/run_riscv_tests.sh directed   # directed hazard / trap regressions
 ```
+`scripts/get_riscv_tests.sh` clones riscv-tests into `third_party/` (done automatically on first run).
+The testbench uses the standard `tohost` protocol: the program writes its result to `tohost`,
+and printf from the benchmarks is handled by emulating the `SYS_write` syscall.
+The core resets to `0x80000000` (the riscv-tests link address); memory is 512 KB in simulation.
 
-`TEST` selects which `_word.hex` file to load. `EXPECTED` is the value checked against `dmem[0]` after 10000 cycles.
+## Results
+
+**Official rv32ui-p ISA tests: 41/42 pass.**
+The one failure is `ma_data`, which requires hardware support for misaligned loads/stores.
+This core raises the spec's misaligned-address exception instead (also legal), and the
+bare `p` test environment has no handler to emulate the access, so that test cannot pass by design.
+
+**Directed regressions** (`tests/directed/`): `hazards`, `traps`, `timer_irq` all pass.
+`timer_irq` sweeps a timer interrupt across every cycle of a body containing load-use
+stalls and taken branches, and checks the interrupted code still computes the exact result.
+
+**CPI on the riscv-tests benchmarks** (measured region, mcycle / minstret, `-O2 -march=rv32i`):
+
+| Benchmark | Cycles | Instructions | CPI |
+|---|---|---|---|
+| dhrystone | 281,521 | 216,524 | 1.300 |
+| median | 5,942 | 4,256 | 1.396 |
+| multiply | 33,613 | 26,817 | 1.253 |
+| qsort | 172,479 | 123,214 | 1.400 |
+| rsort | 182,388 | 171,135 | 1.066 |
+| towers | 3,883 | 3,423 | 1.134 |
+| vvadd | 3,013 | 2,417 | 1.247 |
+| **All** | 682,839 | 547,786 | **1.247** |
+
+The CPI above 1 comes from the 2-cycle taken-branch / jump penalty (no branch prediction)
+and the 1-cycle load-use stall.
+
+## Bugs found by bringing up riscv-tests
+
+The original pipeline passed its own hand-written tests but **0/42** official tests.
+Each bug below has a directed regression test that fails if the bug is reintroduced.
+
+| # | Bug | Symptom | Fix |
+|---|---|---|---|
+| 1 | LUI/AUIPC did not select the immediate as ALU operand B | `lui`/`la` produced `0+rs2` / `pc+rs2`; every test's setup code broke | set `alu_src` for LUI/AUIPC |
+| 2 | No register-file write-through | a value read exactly 3 instructions after it was written was stale | bypass `rd_data` when WB writes the register ID reads |
+| 3 | Branch compared un-forwarded register values | `addi x1,5; addi x2,3; beq x1,x2` was taken (compared 0 == 0) | compare `ex_rs1_fwd` / `ex_rs2_fwd` |
+| 4 | JAL/JALR link register got the jump target | `jal ra, f` wrote the target, so returns went to the wrong place | carry real `pc+4` through MEM/WB |
+| 5 | Branches resolved in MEM but only 2 stages flushed | the instruction right after a taken branch (e.g. a store) committed | resolve branches/jumps in EX |
+| 6 | `fence` decoded as an illegal instruction | every test trapped at its final `fence` | decode MISC-MEM; fence = no-op, fence.i = refetch |
+| 7 | SRA/SRAI shifted in zeros | `>>>` on an unsigned vector is a logical shift | `$signed(a) >>> shamt` |
+| 8 | EX/MEM forwarding sent the ALU result for CSR reads / JAL | `csrr t1, x; addi t2, t1, 0` got garbage | forward the value the instruction will write back |
+| 9 | Load-use stall froze the PC during a redirect | the redirect could be lost | redirect/trap overrides the stall |
+| 10 | Timer interrupt let the interrupted instruction commit, and could fire on a bubble | instruction ran twice after mret; or mepc = 0 | squash the trapping instruction; only interrupt valid instructions |
+| 11 | `mstatus` not readable; misaligned accesses silently wrong; ebreak ignored | | read port for mstatus/misa; cause 4/6/3 exceptions |
 
 **Cycle-by-cycle trace**
 Add `ARGS="+TRACE"` to any run to print one line per clock cycle showing every pipeline stage:
@@ -131,3 +190,10 @@ Output format:
 ```
 
 Each column is one pipeline stage. You can watch instructions flow left to right across stages each cycle, see stall bubbles freeze the front of the pipeline, and see FLUSH discard wrong instructions after a branch or trap.
+## Status / not done yet
+
+Verified in Verilator simulation only. Not yet built:
+- **FPGA**: no Vivado synthesis or timing run yet (target board: Arty A7-100T). The memories are
+  currently combinational-read arrays and need to become synchronous BRAM first.
+- **UART MMIO** (16550-compatible at `0x1000_0000`): next stage.
+- **Sv32 virtual memory, S-mode, PLIC, xv6**: planned after UART.

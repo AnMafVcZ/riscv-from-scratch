@@ -4,6 +4,8 @@ TB  = ../tb/core
 TEST     ?= hello
 EXPECTED ?= 8
 ARGS     ?=
+# sim memory: 512 KB per array (benchmarks need ~128 KB of stack above _end)
+MEM_WORDS ?= 131072
 
 verilate:
 	verilator --cc --exe --build -Wall \
@@ -16,10 +18,25 @@ verilate:
 		$(RTL)/csr.sv \
 		$(TB)/tb_core.cpp \
 		--top-module rv32i_top \
+		-GMEM_WORDS=$(MEM_WORDS) \
 		-o sim_rv32i
 
 run: verilate
 	./obj_dir/sim_rv32i +HEX=../tests/$(TEST)_word.hex +EXPECTED=$(EXPECTED) $(ARGS)
+
+# old directed tests (dmem[0] check)
+directed: verilate
+	@for t in hello nop_test load_use_test branch_test; do \
+		printf '%-14s ' $$t; ./obj_dir/sim_rv32i +HEX=../tests/$${t}_word.hex +EXPECTED=8; \
+	done
+
+# official riscv-tests (rv32ui-p-*) and benchmarks
+riscv-tests:
+	../scripts/run_riscv_tests.sh
+bench:
+	../scripts/run_riscv_tests.sh bench
+
+.PHONY: verilate run directed riscv-tests bench clean
 
 clean:
 	rm -rf obj_dir

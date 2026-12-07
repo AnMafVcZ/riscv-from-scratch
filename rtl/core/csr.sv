@@ -23,18 +23,27 @@ module csr (
     // trap output (to PC mux)
     output logic [31:0] mtvec_out,
     output logic [31:0] mepc_out,
-    output logic        irq_timer
+    output logic        irq_timer,
+
+    // performance counters
+    input  logic        retire      // an instruction retired (WB) this cycle
 );
     logic [31:0] mstatus_r, mie_r, mtvec_r, mscratch_r;
     logic [31:0] mepc_r, mcause_r, mtval_r, mip_r;
-    logic [63:0] mtime_r, mtimecmp_r, instret_r;
+    logic [63:0] mtime_r, mtimecmp_r, instret_r, cycle_r;
 
     always_comb begin
         case (raddr)
-            12'hC00: rdata = mtime_r[31:0];
-            12'hC80: rdata = mtime_r[63:32];
+            12'hC00, 12'hB00: rdata = cycle_r[31:0];     // cycle / mcycle
+            12'hC80, 12'hB80: rdata = cycle_r[63:32];
+            12'hC01: rdata = mtime_r[31:0];              // time
+            12'hC81: rdata = mtime_r[63:32];
+            12'hC02, 12'hB02: rdata = instret_r[31:0];   // instret / minstret
+            12'hC82, 12'hB82: rdata = instret_r[63:32];
             12'h321: rdata = mtimecmp_r[31:0];
             12'h322: rdata = mtimecmp_r[63:32];
+            12'h300: rdata = mstatus_r;
+            12'h301: rdata = 32'h4000_0100;              // misa: RV32I
             12'h304: rdata = mie_r;
             12'h305: rdata = mtvec_r;
             12'h340: rdata = mscratch_r;
@@ -43,7 +52,6 @@ module csr (
             12'h343: rdata = mtval_r;
             12'h344: rdata = mip_r;
             12'hF14: rdata = 32'h0;
-            12'hC02: rdata = instret_r[31:0];
             default: rdata = 32'h0;
         endcase
     end
@@ -61,7 +69,10 @@ module csr (
             mtime_r    <= 64'h0;
             mtimecmp_r <= 64'hFFFFFFFFFFFFFFFF;
             instret_r  <= 64'h0;
+            cycle_r    <= 64'h0;
         end else begin
+            cycle_r   <= cycle_r + 1;
+            instret_r <= instret_r + {63'b0, retire};
             mtime_r  <= mtime_r + 1;
             mip_r[7] <= (mtime_r + 1 >= mtimecmp_r);
 

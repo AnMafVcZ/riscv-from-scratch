@@ -27,7 +27,9 @@ module decode (
     output logic        csr_use_imm,// 1 = zimm variant (csrrwi/csrrsi/csrrci)
     output logic        is_ecall,
     output logic        is_mret,
-    output logic        is_illegal
+    output logic        is_ebreak,
+    output logic        is_illegal,
+    output logic        is_fence_i  // fence.i: refetch everything after it
 );
 
     assign rs1_addr = instr[19:15];
@@ -52,7 +54,9 @@ module decode (
         csr_use_imm = 0;
         is_ecall    = 0;
         is_mret     = 0;
+        is_ebreak   = 0;
         is_illegal  = 0;
+        is_fence_i  = 0;
         case(instr[6:0])
             7'b0110011 : // R-type
             begin 
@@ -120,13 +124,15 @@ module decode (
                 alu_src = 1;
             end
             7'b0110111 : begin // LUI
-                rd_we = 1;
-                lui   = 1;
+                rd_we   = 1;
+                lui     = 1;
+                alu_src = 1;              // ALU computes 0 + imm
                 imm = {instr[31:12], 12'b0};
             end
             7'b0010111 : begin //AUIPC
-                rd_we = 1;
-                auipc = 1;
+                rd_we   = 1;
+                auipc   = 1;
+                alu_src = 1;              // ALU computes pc + imm
                 imm = {instr[31:12], 12'b0};
             end
             7'b1110011 : begin // SYSTEM
@@ -139,11 +145,20 @@ module decode (
                     3'b110: begin csr_op = 2'd2; rd_we = 1; csr_use_imm = 1; end // csrrsi
                     3'b111: begin csr_op = 2'd3; rd_we = 1; csr_use_imm = 1; end // csrrci
                     3'b000: begin
-                        if (instr[31:20] == 12'h000) is_ecall = 1;      // ecall
-                        if (instr[31:20] == 12'h302) is_mret  = 1;      // mret
+                        if (instr[31:20] == 12'h000) is_ecall  = 1;     // ecall
+                        if (instr[31:20] == 12'h001) is_ebreak = 1;     // ebreak
+                        if (instr[31:20] == 12'h302) is_mret   = 1;     // mret
+                        // wfi (0x105) executes as a nop
                     end
                     default: is_illegal = 1;
                 endcase
+            end
+
+            7'b0001111 : begin // MISC-MEM
+                // fence: no-op (in-order core, single memory port, nothing to order)
+                // fence.i: redirect to pc+4 so already-fetched instructions are refetched
+                if (instr[14:12] == 3'b001) is_fence_i = 1;
+                else if (instr[14:12] != 3'b000) is_illegal = 1;
             end
 
             default: is_illegal = (instr[1:0] == 2'b11);

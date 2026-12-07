@@ -2,3 +2,5 @@ claude.md
 sim/obj_dir/
 tests/*.bin
 tests/*.elf
+third_party/
+tests/riscv-tests/build/
