@@ -40,7 +40,6 @@ typedef struct packed {
     logic        valid;
     logic [31:0] alu_result;
     logic [31:0] rs2_data;
-    logic [31:0] pc_branch;
     logic [31:0] pc_plus4;
     logic [4:0]  rd_addr;
     logic [2:0]  funct3;
@@ -48,7 +47,6 @@ typedef struct packed {
     logic        mem_read;
     logic        mem_write;
     logic        mem_to_reg;
-    logic        branch_taken;
     logic        jal;
     logic        jalr;
     logic [31:0] csr_rdata;
@@ -145,7 +143,6 @@ end
 // ── ID ───────────────────────────────────────────
 logic [4:0]  id_rs1_addr, id_rs2_addr, id_rd_addr;
 logic [3:0]  id_alu_op;
-logic [2:0]  id_funct3;
 logic        id_alu_src, id_rd_we, id_mem_read, id_mem_write, id_mem_to_reg;
 logic        id_branch, id_jal, id_jalr, id_lui, id_auipc;
 logic [31:0] id_imm;
@@ -397,7 +394,6 @@ always_ff @(posedge clk) begin
         ex_mem_reg.valid        <= id_ex_reg.valid;
         ex_mem_reg.alu_result   <= ex_alu_result;
         ex_mem_reg.rs2_data     <= ex_rs2_fwd;
-        ex_mem_reg.pc_branch    <= id_ex_reg.pc + id_ex_reg.imm;
         ex_mem_reg.pc_plus4     <= id_ex_reg.pc + 32'd4;
         ex_mem_reg.rd_addr      <= id_ex_reg.rd_addr;
         ex_mem_reg.funct3       <= id_ex_reg.funct3;
@@ -407,7 +403,6 @@ always_ff @(posedge clk) begin
         ex_mem_reg.csr_rdata <= ex_csr_rdata;
         ex_mem_reg.is_csr    <= (id_ex_reg.csr_op != 2'b00);
         ex_mem_reg.mem_to_reg   <= id_ex_reg.mem_to_reg;
-        ex_mem_reg.branch_taken <= id_ex_reg.branch & ex_branch_taken;
         ex_mem_reg.jal          <= id_ex_reg.jal;
         ex_mem_reg.jalr         <= id_ex_reg.jalr;
     end
