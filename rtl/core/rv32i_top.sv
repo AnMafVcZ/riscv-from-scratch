@@ -311,20 +311,28 @@ assign ex_misaligned    = (id_ex_reg.funct3[1:0] == 2'b01 &&  ex_alu_result[0]) 
 assign ex_ld_misaligned = id_ex_reg.mem_read  & ex_misaligned;
 assign ex_st_misaligned = id_ex_reg.mem_write & ex_misaligned;
 
+// Misaligned jump target: without the C extension every instruction address is
+// a multiple of 4. The jump itself traps, so its link register is not written.
+// fence.i goes to pc+4, which is always aligned.
+logic ex_jump_misaligned;
+assign ex_jump_misaligned = ex_redirect & ex_target[1];
+
 // Only a real instruction can trap or be interrupted. A bubble has no PC, so
 // taking an interrupt on one would save garbage into mepc.
 assign ex_exception  = id_ex_reg.valid & (id_ex_reg.is_ecall | id_ex_reg.is_ebreak |
-                                          id_ex_reg.is_illegal |
+                                          id_ex_reg.is_illegal | ex_jump_misaligned |
                                           ex_ld_misaligned | ex_st_misaligned);
 assign take_irq      = ex_irq_timer & id_ex_reg.valid & !ex_exception;
 assign ex_trap       = ex_exception | take_irq;
 assign ex_trap_cause = take_irq             ? 32'h80000007 :
                        id_ex_reg.is_illegal ? 32'd2        :
+                       ex_jump_misaligned   ? 32'd0        :
                        id_ex_reg.is_ebreak  ? 32'd3        :
                        ex_ld_misaligned     ? 32'd4        :
                        ex_st_misaligned     ? 32'd6        :
                                               32'd11;       // ecall from M
 assign ex_trap_val   = id_ex_reg.is_illegal                 ? id_ex_reg.raw_instr :
+                       ex_jump_misaligned                   ? ex_target           :
                        id_ex_reg.is_ebreak                  ? id_ex_reg.pc        :
                        (ex_ld_misaligned | ex_st_misaligned) ? ex_alu_result      :
                                                               32'd0;
