@@ -9,6 +9,8 @@
 //                            SYS_write so benchmark printf works, then set fromhost=1.
 //
 // Prints cycles, retired instructions and CPI for the whole run.
+// +DUMP=<file> +DUMPAT=<hex>[,<hex>...] writes 512 memory words from each
+// address to a file at the end (used by scripts/random_check.py).
 
 #include "Vrv32i_top.h"
 #include "Vrv32i_top_rv32i_top.h"
@@ -107,6 +109,18 @@ int main(int argc, char** argv) {
             dmem_word(fromhost) = 1;
             dmem_word(fromhost + 4) = 0;
         }
+    }
+
+    const char* dump = plusarg(argc, argv, "DUMP");
+    const char* at   = plusarg(argc, argv, "DUMPAT");
+    if (dump && at) {
+        FILE* f = fopen(dump, "w");
+        if (!f) { perror(dump); return 2; }
+        for (char* p = const_cast<char*>(at); *p; p += (*p == ',')) {
+            uint32_t base = strtoul(p, &p, 16);
+            for (int i = 0; i < 512; i++) fprintf(f, "%08x\n", dmem_word(base + 4 * i));
+        }
+        fclose(f);
     }
 
     double cpi = instret ? (double)cycles / instret : 0.0;

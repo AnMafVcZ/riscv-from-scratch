@@ -39,13 +39,17 @@ riscv-tests-mi:
 bench:
 	../scripts/run_riscv_tests.sh bench
 
+# 3000 random programs, compared with a small reference model
+random: verilate
+	../scripts/random_check.py
+
 # can rv32i_core become hardware? (Yosys: latches, loops, multiple drivers)
 synth-check:
 	@mkdir -p obj_dir
 	@yosys -q -e '.*' -l obj_dir/synth_check.log -s ../scripts/synth_check.ys \
 		&& sed -n '/=== rv32i_core ===/,$$p' obj_dir/synth_check.log
 
-.PHONY: verilate run directed riscv-tests riscv-tests-mi bench synth-check clean
+.PHONY: verilate run directed riscv-tests riscv-tests-mi bench random synth-check clean
 
 clean:
 	rm -rf obj_dir
