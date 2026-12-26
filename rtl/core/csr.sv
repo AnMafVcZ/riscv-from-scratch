@@ -3,8 +3,10 @@ module csr (
     input  logic        reset,
 
     // read port (combinational)
+    input  logic        access,      // a CSR instruction is in EX
     input  logic [11:0] raddr,
     output logic [31:0] rdata,
+    output logic        illegal,     // this access must trap
 
     // write port
     input  logic [11:0] waddr,
@@ -39,7 +41,20 @@ module csr (
     localparam logic [31:0] MIE_WR      = 32'h0000_0080;  // MTIE
     localparam logic [31:0] ALIGN4      = 32'hFFFF_FFFC;  // mepc: 4-byte aligned; mtvec: direct mode
 
+    logic exists, is_hpm;
+
+    // hpmcounter3-31, mhpmcounter3-31 (+ high halves) and mhpmevent3-31: all zero
+    assign is_hpm = (raddr[4:0] >= 5'd3) &&
+                    (raddr[11:5] == 7'h60 || raddr[11:5] == 7'h64 ||   // 0xC03, 0xC83
+                     raddr[11:5] == 7'h58 || raddr[11:5] == 7'h5C ||   // 0xB03, 0xB83
+                     raddr[11:5] == 7'h19);                            // 0x323
+
+    // Trap on a CSR that does not exist, and on a write to a read-only one.
+    // The address itself says read-only: bits 11:10 = 11.
+    assign illegal = access && (!exists || (wop != 2'b00 && waddr[11:10] == 2'b11));
+
     always_comb begin
+        exists = 1'b1;
         case (raddr)
             12'hC00, 12'hB00: rdata = cycle_r[31:0];     // cycle / mcycle
             12'hC80, 12'hB80: rdata = cycle_r[63:32];
@@ -58,8 +73,14 @@ module csr (
             12'h342: rdata = mcause_r;
             12'h343: rdata = mtval_r;
             12'h344: rdata = mip_r;
-            12'hF14: rdata = 32'h0;
-            default: rdata = 32'h0;
+            12'hF11, 12'hF12, 12'hF13,                   // mvendorid, marchid, mimpid
+            12'hF14, 12'hF15,                            // mhartid, mconfigptr
+            12'h310: rdata = 32'h0;                      // mstatush
+            12'h7A0, 12'h7A1, 12'h7A2: rdata = 32'h0;    // tselect, tdata1/2: no triggers
+            default: begin
+                rdata  = 32'h0;
+                exists = is_hpm;
+            end
         endcase
     end
 
