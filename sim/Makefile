@@ -26,17 +26,19 @@ run: verilate
 
 # old directed tests (dmem[0] check)
 directed: verilate
-	@for t in hello nop_test load_use_test branch_test; do \
-		printf '%-14s ' $$t; ./obj_dir/sim_rv32i +HEX=../tests/$${t}_word.hex +EXPECTED=8; \
-	done
+	@bad=0; for t in hello nop_test load_use_test branch_test; do \
+		printf '%-14s ' $$t; ./obj_dir/sim_rv32i +HEX=../tests/$${t}_word.hex +EXPECTED=8 || bad=1; \
+	done; exit $$bad
 
-# official riscv-tests (rv32ui-p-*) and benchmarks
+# official riscv-tests (rv32ui-p-*, rv32mi-p-*) and benchmarks
 riscv-tests:
 	../scripts/run_riscv_tests.sh
+riscv-tests-mi:
+	../scripts/run_riscv_tests.sh mi
 bench:
 	../scripts/run_riscv_tests.sh bench
 
-.PHONY: verilate run directed riscv-tests bench clean
+.PHONY: verilate run directed riscv-tests riscv-tests-mi bench clean
 
 clean:
 	rm -rf obj_dir

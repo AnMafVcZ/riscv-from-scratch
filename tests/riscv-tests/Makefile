@@ -1,4 +1,4 @@
-# Build the official riscv-tests (rv32ui-p-*) and benchmarks for this core.
+# Build the official riscv-tests (rv32ui-p-*, rv32mi-p-*) and benchmarks for this core.
 #
 #   make            build all ISA tests into build/
 #   make bench      build the benchmarks (median, qsort, towers, ...)
@@ -15,7 +15,7 @@ BUILD   := build
 ARCH    := -march=rv32i_zicsr_zifencei -mabi=ilp32
 
 # ── ISA tests ─────────────────────────────────────────────────────
-ISA_SUITES := rv32ui
+ISA_SUITES := rv32ui rv32mi
 ISA_SRCS   := $(foreach s,$(ISA_SUITES),$(wildcard $(RVT)/isa/$(s)/*.S))
 ISA_NAMES  := $(foreach s,$(ISA_SUITES),$(patsubst %.S,$(s)-p-%,$(notdir $(wildcard $(RVT)/isa/$(s)/*.S))))
 ISA_HEX    := $(addprefix $(BUILD)/,$(addsuffix .hex,$(ISA_NAMES)))
@@ -33,6 +33,9 @@ $(BUILD)/directed-%.elf: ../directed/%.S | $(BUILD)
 	$(CC) $(ISA_CFLAGS) $< -o $@
 
 $(BUILD)/rv32ui-p-%.elf: $(RVT)/isa/rv32ui/%.S | $(BUILD)
+	$(CC) $(ISA_CFLAGS) $< -o $@
+
+$(BUILD)/rv32mi-p-%.elf: $(RVT)/isa/rv32mi/%.S | $(BUILD)
 	$(CC) $(ISA_CFLAGS) $< -o $@
 
 # ── benchmarks ────────────────────────────────────────────────────
