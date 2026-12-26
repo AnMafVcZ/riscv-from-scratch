@@ -26,7 +26,7 @@ module csr (
     output logic        irq_timer,
 
     // performance counters
-    input  logic        retire      // an instruction retired (WB) this cycle
+    input  logic        retire      // the instruction in EX will complete
 );
     logic [31:0] mstatus_r, mie_r, mtvec_r, mscratch_r;
     logic [31:0] mepc_r, mcause_r, mtval_r, mip_r;
@@ -102,6 +102,11 @@ module csr (
                     12'h341: mepc_r     <= (wop==2'd1 ? wdata : wop==2'd2 ? mepc_r|wdata  : mepc_r&~wdata) & ALIGN4;
                     12'h342: mcause_r   <= wop==2'd1 ? wdata : wop==2'd2 ? mcause_r|wdata   : mcause_r&~wdata;
                     12'h343: mtval_r    <= wop==2'd1 ? wdata : wop==2'd2 ? mtval_r|wdata    : mtval_r&~wdata;
+                    // A counter write replaces that cycle's increment.
+                    12'hB00: cycle_r   <= {cycle_r[63:32], wop==2'd1 ? wdata : wop==2'd2 ? cycle_r[31:0]|wdata : cycle_r[31:0]&~wdata};
+                    12'hB80: cycle_r   <= {wop==2'd1 ? wdata : wop==2'd2 ? cycle_r[63:32]|wdata : cycle_r[63:32]&~wdata, cycle_r[31:0]};
+                    12'hB02: instret_r <= {instret_r[63:32], wop==2'd1 ? wdata : wop==2'd2 ? instret_r[31:0]|wdata : instret_r[31:0]&~wdata};
+                    12'hB82: instret_r <= {wop==2'd1 ? wdata : wop==2'd2 ? instret_r[63:32]|wdata : instret_r[63:32]&~wdata, instret_r[31:0]};
                     12'h321: mtimecmp_r[31:0]  <= wop==2'd1 ? wdata : wop==2'd2 ? mtimecmp_r[31:0]|wdata  : mtimecmp_r[31:0]&~wdata;
                     12'h322: mtimecmp_r[63:32] <= wop==2'd1 ? wdata : wop==2'd2 ? mtimecmp_r[63:32]|wdata : mtimecmp_r[63:32]&~wdata;
                     default: ;

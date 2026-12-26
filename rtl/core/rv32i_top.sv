@@ -336,6 +336,16 @@ assign ex_trap_val   = id_ex_reg.is_illegal                 ? id_ex_reg.raw_inst
                        id_ex_reg.is_ebreak                  ? id_ex_reg.pc        :
                        (ex_ld_misaligned | ex_st_misaligned) ? ex_alu_result      :
                                                               32'd0;
+// CSRRS/CSRRC with rs1 = x0 (or a zero immediate, same bits) only read the CSR.
+logic [1:0] ex_csr_wop;
+assign ex_csr_wop = (id_ex_reg.csr_op != 2'd1 && id_ex_reg.rs1_addr == 5'd0) ? 2'b00
+                                                                             : id_ex_reg.csr_op;
+
+// Count an instruction as retired when it leaves EX: nothing can stop it after
+// that. CSRs are read and written in EX, so this makes minstret exact.
+logic ex_retire;
+assign ex_retire = id_ex_reg.valid & !ex_trap;
+
 csr u_csr (
     .clk        (clk),
     .reset      (reset),
@@ -343,7 +353,7 @@ csr u_csr (
     .rdata      (ex_csr_rdata),
     .waddr      (id_ex_reg.csr_addr),
     .wdata      (ex_csr_wdata),
-    .wop        (id_ex_reg.csr_op),
+    .wop        (ex_csr_wop),
     .trap       (ex_trap),
     .trap_pc    (id_ex_reg.pc),
     .trap_cause (ex_trap_cause),
@@ -352,8 +362,7 @@ csr u_csr (
     .mtvec_out  (ex_mtvec),
     .mepc_out   (ex_mepc),
     .irq_timer  (ex_irq_timer),
-    .retire     (dbg_retire)
-
+    .retire     (ex_retire)
 );
 
 
