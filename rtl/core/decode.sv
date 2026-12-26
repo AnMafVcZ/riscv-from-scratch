@@ -77,6 +77,11 @@ module decode (
                     3'b010 : alu_op = 4'd8;
                     3'b011 : alu_op = 4'd9;
                 endcase
+                // funct7: 0000000, or 0100000 for SUB and SRA. The rest is not RV32I
+                // (0000001 is the M extension: MUL, DIV, ...)
+                is_illegal = !(instr[31:25] == 7'b0000000 ||
+                               (instr[31:25] == 7'b0100000 &&
+                                (instr[14:12] == 3'b000 || instr[14:12] == 3'b101)));
             end
             7'b0010011 : begin //I-type arithmetic
                 rd_we = 1;
@@ -95,6 +100,11 @@ module decode (
                     3'b010 : alu_op = 4'd8;
                     3'b011 : alu_op = 4'd9;
                 endcase
+                // shifts: the bits above the 5-bit shift amount are fixed
+                if (instr[14:12] == 3'b001)
+                    is_illegal = (instr[31:25] != 7'b0000000);
+                if (instr[14:12] == 3'b101)
+                    is_illegal = (instr[31:25] != 7'b0000000 && instr[31:25] != 7'b0100000);
             end
             7'b0000011 : begin //I-type loads
                 rd_we      = 1;
@@ -102,15 +112,19 @@ module decode (
                 mem_read   = 1;
                 mem_to_reg = 1;
                 imm        = {{20{instr[31]}}, instr[31:20]};
+                is_illegal = (instr[14:12] == 3'b011 || instr[14:12] == 3'b110 ||
+                              instr[14:12] == 3'b111);   // only LB LH LW LBU LHU
             end
             7'b0100011 : begin //S-type
                 alu_src = 1;
                 mem_write = 1;
                 imm = {{20{instr[31]}}, instr[31:25], instr[11:7]};
+                is_illegal = (instr[14:12] > 3'b010);    // only SB SH SW
             end
             7'b1100011 : begin //B-type
                 branch = 1;
                 imm = {{19{instr[31]}}, instr[31], instr[7], instr[30:25], instr[11:8], 1'b0};
+                is_illegal = (instr[14:12] == 3'b010 || instr[14:12] == 3'b011);
             end
             7'b1101111 : begin //J-type JAL
                 imm = {{11{instr[31]}}, instr[31], instr[19:12], instr[20], instr[30:21], 1'b0};
@@ -122,6 +136,7 @@ module decode (
                 rd_we = 1;
                 jalr = 1;
                 alu_src = 1;
+                is_illegal = (instr[14:12] != 3'b000);
             end
             7'b0110111 : begin // LUI
                 rd_we   = 1;
@@ -145,10 +160,13 @@ module decode (
                     3'b110: begin csr_op = 2'd2; rd_we = 1; csr_use_imm = 1; end // csrrsi
                     3'b111: begin csr_op = 2'd3; rd_we = 1; csr_use_imm = 1; end // csrrci
                     3'b000: begin
-                        if (instr[31:20] == 12'h000) is_ecall  = 1;     // ecall
-                        if (instr[31:20] == 12'h001) is_ebreak = 1;     // ebreak
-                        if (instr[31:20] == 12'h302) is_mret   = 1;     // mret
-                        // wfi (0x105) executes as a nop
+                        case (instr)
+                            32'h0000_0073: is_ecall  = 1;
+                            32'h0010_0073: is_ebreak = 1;
+                            32'h3020_0073: is_mret   = 1;
+                            32'h1050_0073: ;                // wfi: executes as a nop
+                            default:       is_illegal = 1;  // sret, sfence.vma, ...
+                        endcase
                     end
                     default: is_illegal = 1;
                 endcase
@@ -161,11 +179,11 @@ module decode (
                 else if (instr[14:12] != 3'b000) is_illegal = 1;
             end
 
-            default: is_illegal = (instr[1:0] == 2'b11);
+            // Unknown opcodes, all-zero words, and anything with instr[1:0] != 11
+            // (compressed instructions, which this core does not have).
+            // Bubbles are all zero too, but they never trap: valid is 0.
+            default: is_illegal = 1;
         endcase
     end
-
-
-    
 
 endmodule
