@@ -1,0 +1,18 @@
+# Generic synthesis check of rv32i_core (no chip library, no layout).
+# Run it with "make synth-check" in sim/, which adds -e so that every Yosys
+# warning is an error: Yosys only warns when it resolves a double-driven
+# register to a constant.
+read_verilog -sv ../rtl/core/rv32i_core.sv ../rtl/core/regfile.sv ../rtl/core/alu.sv ../rtl/core/decode.sv ../rtl/core/lsu.sv ../rtl/core/csr.sv
+hierarchy -check -top rv32i_core
+proc
+check -assert
+
+# the register file is the only memory, and there are no latches
+select -assert-count 1 */m:*
+select -assert-count 1 regfile/m:*
+select -assert-none t:$dlatch t:$adlatch t:$dlatchsr
+
+# flat netlist: "check" also finds combinational loops between modules here
+synth -flatten -top rv32i_core
+check -assert
+select -assert-none t:$_DLATCH* t:$_SR_*

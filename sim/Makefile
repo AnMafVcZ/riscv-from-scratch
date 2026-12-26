@@ -11,6 +11,7 @@ verilate:
 	verilator --cc --exe --build -Wall \
 		-Wno-EOFNEWLINE -Wno-UNUSEDSIGNAL -Wno-UNDRIVEN --public \
 		$(RTL)/rv32i_top.sv \
+		$(RTL)/rv32i_core.sv \
 		$(RTL)/regfile.sv \
 		$(RTL)/alu.sv \
 		$(RTL)/decode.sv \
@@ -38,7 +39,13 @@ riscv-tests-mi:
 bench:
 	../scripts/run_riscv_tests.sh bench
 
-.PHONY: verilate run directed riscv-tests riscv-tests-mi bench clean
+# can rv32i_core become hardware? (Yosys: latches, loops, multiple drivers)
+synth-check:
+	@mkdir -p obj_dir
+	@yosys -q -e '.*' -l obj_dir/synth_check.log -s ../scripts/synth_check.ys \
+		&& sed -n '/=== rv32i_core ===/,$$p' obj_dir/synth_check.log
+
+.PHONY: verilate run directed riscv-tests riscv-tests-mi bench synth-check clean
 
 clean:
 	rm -rf obj_dir
