@@ -460,7 +460,7 @@ assign wb_rd_data = mem_wb_reg.jal | mem_wb_reg.jalr ? mem_wb_reg.pc_plus4  :
                     mem_wb_reg.mem_to_reg             ? mem_wb_reg.load_data :
                                                         mem_wb_reg.alu_result;
 // ── PC next ───────────────────────────────────────
-assign pc_next = ex_trap                               ? {ex_mtvec[31:2], 2'b00} :  // direct mode
+assign pc_next = ex_trap                               ? ex_mtvec                :  // direct mode
                  id_ex_reg.valid & id_ex_reg.is_mret   ? ex_mepc                 :
                  ex_redirect                           ? ex_target               :
                                                          pc + 4;

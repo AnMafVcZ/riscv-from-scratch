@@ -32,6 +32,13 @@ module csr (
     logic [31:0] mepc_r, mcause_r, mtval_r, mip_r;
     logic [63:0] mtime_r, mtimecmp_r, instret_r, cycle_r;
 
+    // Fields that exist on a core with only M-mode and only a timer interrupt.
+    // Everything else ignores writes and reads as a legal fixed value.
+    localparam logic [31:0] MSTATUS_WR  = 32'h0000_0088;  // MPIE, MIE
+    localparam logic [31:0] MSTATUS_MPP = 32'h0000_1800;  // previous mode: always M
+    localparam logic [31:0] MIE_WR      = 32'h0000_0080;  // MTIE
+    localparam logic [31:0] ALIGN4      = 32'hFFFF_FFFC;  // mepc: 4-byte aligned; mtvec: direct mode
+
     always_comb begin
         case (raddr)
             12'hC00, 12'hB00: rdata = cycle_r[31:0];     // cycle / mcycle
@@ -58,7 +65,7 @@ module csr (
 
     always_ff @(posedge clk) begin
         if (reset) begin
-            mstatus_r  <= 32'h0;
+            mstatus_r  <= MSTATUS_MPP;
             mie_r      <= 32'h0;
             mtvec_r    <= 32'h0;
             mscratch_r <= 32'h0;
@@ -88,11 +95,13 @@ module csr (
                 mstatus_r[7]    <= 1'b1;         // MPIE = 1
             end else if (wop != 2'b00) begin
                 case (waddr)
-                    12'h300: mstatus_r  <= wop==2'd1 ? wdata : wop==2'd2 ? mstatus_r|wdata  : mstatus_r&~wdata;
-                    12'h304: mie_r      <= wop==2'd1 ? wdata : wop==2'd2 ? mie_r|wdata      : mie_r&~wdata;
-                    12'h305: mtvec_r    <= wop==2'd1 ? wdata : wop==2'd2 ? mtvec_r|wdata    : mtvec_r&~wdata;
+                    12'h300: mstatus_r  <= ((wop==2'd1 ? wdata : wop==2'd2 ? mstatus_r|wdata : mstatus_r&~wdata) & MSTATUS_WR) | MSTATUS_MPP;
+                    12'h304: mie_r      <= (wop==2'd1 ? wdata : wop==2'd2 ? mie_r|wdata   : mie_r&~wdata) & MIE_WR;
+                    12'h305: mtvec_r    <= (wop==2'd1 ? wdata : wop==2'd2 ? mtvec_r|wdata : mtvec_r&~wdata) & ALIGN4;
                     12'h340: mscratch_r <= wop==2'd1 ? wdata : wop==2'd2 ? mscratch_r|wdata : mscratch_r&~wdata;
-                    12'h341: mepc_r           <= wop==2'd1 ? wdata : wop==2'd2 ? mepc_r|wdata             : mepc_r&~wdata;
+                    12'h341: mepc_r     <= (wop==2'd1 ? wdata : wop==2'd2 ? mepc_r|wdata  : mepc_r&~wdata) & ALIGN4;
+                    12'h342: mcause_r   <= wop==2'd1 ? wdata : wop==2'd2 ? mcause_r|wdata   : mcause_r&~wdata;
+                    12'h343: mtval_r    <= wop==2'd1 ? wdata : wop==2'd2 ? mtval_r|wdata    : mtval_r&~wdata;
                     12'h321: mtimecmp_r[31:0]  <= wop==2'd1 ? wdata : wop==2'd2 ? mtimecmp_r[31:0]|wdata  : mtimecmp_r[31:0]&~wdata;
                     12'h322: mtimecmp_r[63:32] <= wop==2'd1 ? wdata : wop==2'd2 ? mtimecmp_r[63:32]|wdata : mtimecmp_r[63:32]&~wdata;
                     default: ;
@@ -100,8 +109,6 @@ module csr (
             end
         end
     end
-
-
 
     assign mtvec_out = mtvec_r;
     assign mepc_out  = mepc_r;
