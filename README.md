@@ -52,8 +52,8 @@ Converting the single-cycle CPU into a 5-stage pipeline: IF → ID → EX → ME
 
 Pipeline registers sit between each stage and hold the outputs so the next stage can read them on the following cycle without getting clobbered by the next instruction coming in behind it.
 
-`rv32i_top.sv` (rewritten)
-The top level now defines four pipeline register structs (`if_id_t`, `id_ex_t`, `ex_mem_t`, `mem_wb_t`) and implements all five stages. Each stage reads from the register behind it, does its work, and writes into the register in front of it on the rising clock edge.
+`rv32i_core.sv` (rewritten, split out of `rv32i_top.sv` later)
+The core defines four pipeline register structs (`if_id_t`, `id_ex_t`, `ex_mem_t`, `mem_wb_t`) and implements all five stages. Each stage reads from the register behind it, does its work, and writes into the register in front of it on the rising clock edge.
 
 **Forwarding**
 Without forwarding, an instruction that writes a register can't be read by the next instruction until writeback completes three cycles later. Forwarding detects when EX needs a value that's already computed but not yet written back, and routes it directly:
@@ -107,7 +107,7 @@ mcycle and minstret can be written, their read-only copies cycle and instret can
 `decode.sv` (updated)
 Added SYSTEM opcode (0x73) decoding. Recognises csrrw/csrrs/csrrc and their immediate variants, ecall, mret, and illegal instructions. Every encoding that RV32I, Zicsr and Zifencei do not define sets is_illegal, including the all-zero word and compressed instructions. Bubbles are all zero as well, but their valid bit is 0, so they never trap.
 
-`rv32i_top.sv` (updated)
+`rv32i_core.sv` (updated)
 Trap sources wired into the pipeline, all taken in the EX stage:
 - **ecall** — mcause=11
 - **ebreak** — mcause=3, mtval=pc
@@ -200,7 +200,11 @@ and the 1-cycle load-use stall.
 ## Bugs found by bringing up riscv-tests
 
 The original pipeline passed its own hand-written tests but **0/42** official tests.
-Each bug below has a directed regression test that fails if the bug is reintroduced.
+Each bug below except 3 has a directed regression test that fails if the bug is reintroduced.
+With bug 3 back in all six comparisons, every official and directed test reports a pass, `ma_data`
+included: the shared riscv-tests startup code checks the register width with a `bltz`, which reads
+an old value and takes the exit for the wrong width, and that exit counts as a pass. No test body
+runs. `make random` does catch it (19 of the first 300 programs match).
 
 | # | Bug | Symptom | Fix |
 |---|---|---|---|
@@ -211,7 +215,7 @@ Each bug below has a directed regression test that fails if the bug is reintrodu
 | 5 | Branches resolved in MEM but only 2 stages flushed | the instruction right after a taken branch (e.g. a store) committed | resolve branches/jumps in EX |
 | 6 | `fence` decoded as an illegal instruction | every test trapped at its final `fence` | decode MISC-MEM; fence = no-op, fence.i = refetch |
 | 7 | SRA/SRAI shifted in zeros | `>>>` on an unsigned vector is a logical shift | `$signed(a) >>> shamt` |
-| 8 | EX/MEM forwarding sent the ALU result for CSR reads / JAL | `csrr t1, x; addi t2, t1, 0` got garbage | forward the value the instruction will write back |
+| 8 | EX/MEM forwarding sent the ALU result for CSR reads | `csrr t1, x; addi t2, t1, 0` got garbage | forward the value the instruction will write back |
 | 9 | Load-use stall froze the PC during a redirect | the redirect could be lost | redirect/trap overrides the stall |
 | 10 | Timer interrupt let the interrupted instruction commit, and could fire on a bubble | instruction ran twice after mret; or mepc = 0 | squash the trapping instruction; only interrupt valid instructions |
 | 11 | `mstatus` not readable; misaligned accesses silently wrong; ebreak ignored | | read port for mstatus/misa; cause 4/6/3 exceptions |
